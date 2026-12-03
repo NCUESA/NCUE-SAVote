@@ -133,6 +133,7 @@ enum ElectionType {
   PRESIDENTIAL
   DISTRICT_COUNCILOR
   AT_LARGE_COUNCILOR
+  GRADUATE_PRESIDENT // 研究生聯合自治會會長
 }
 
 model Election {

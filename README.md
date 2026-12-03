@@ -79,6 +79,20 @@ sudo ./safe-redeploy.sh --web-only    # 只更新前端
 
 OIDC 的設定值也可以登入後台後在「系統設定」修改，資料庫中的設定優先於 `.env`。
 
+### 選用：候選人照片上傳（Cloudflare R2）
+
+候選人照片透過 S3 相容 API 上傳到 Cloudflare R2，經由 `storage.ncuesa.org.tw` 公開。以下四個變數都設定後，後台「新增／編輯候選人」才會出現可用的上傳功能；未設定時仍可直接貼上照片網址。
+
+| 變數 | 說明 |
+| :--- | :--- |
+| `R2_ACCOUNT_ID` | Cloudflare 帳號 ID（S3 端點為 `https://<帳號 ID>.r2.cloudflarestorage.com`） |
+| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 API 權杖。權限選 **Object Read & Write**，並限定單一 bucket |
+| `R2_BUCKET` | 綁定 `storage.ncuesa.org.tw` 的 bucket 名稱 |
+| `R2_PUBLIC_URL` | 公開網址，預設 `https://storage.ncuesa.org.tw` |
+| `R2_KEY_PREFIX` | 物件路徑前綴，預設 `savote/`（bucket 與其他服務共用） |
+
+伺服器以檔頭判斷格式，只接受 JPG、PNG、WebP，上限 5 MB。
+
 ### 更換資料庫密碼
 
 資料庫密碼由專案根目錄 `.env` 的 `POSTGRES_PASSWORD` 提供給 docker compose（未設定時沿用舊值）。這個值**只在資料庫第一次初始化時生效**，既有資料庫直接改這個變數不會改到密碼，反而會讓 API 連不上。正確順序：
@@ -115,6 +129,17 @@ cat backups/<檔名>.sql | sudo docker exec -i savote-db psql -U postgres -d sav
 ```
 
 ---
+
+## 選舉種類
+
+| 種類 | 當選規則 |
+| :--- | :--- |
+| 正副會長 | 最高票者當選；同額競選時得票須達選舉人數 5% |
+| 選區議員 | 最高票者當選 |
+| 不分區議員 | 得票達有效票 1% 者，取前 16 名 |
+| 研究生會長 | 依研究生聯合自治會組織章程第十一條：投票數須達選舉人（各所代表）三分之一以上。二人以上參選時得票多者當選，同票由選務單位抽籤（系統只標出同票者）；一人參選時選票為同意／不同意，同意票須達投票數二分之一以上 |
+
+「以上」皆連本數計算。
 
 ## 管理員權限
 
