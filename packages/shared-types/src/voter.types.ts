@@ -11,7 +11,8 @@ export interface Candidate {
 export enum ElectionType {
     PRESIDENTIAL = 'PRESIDENTIAL',
     DISTRICT_COUNCILOR = 'DISTRICT_COUNCILOR',
-    AT_LARGE_COUNCILOR = 'AT_LARGE_COUNCILOR'
+    AT_LARGE_COUNCILOR = 'AT_LARGE_COUNCILOR',
+    GRADUATE_PRESIDENT = 'GRADUATE_PRESIDENT'
 }
 
 export interface Election {
@@ -87,9 +88,13 @@ export interface VoteServiceTally {
     tally: Record<string, number>;
     totalVotes: number;
     totalEligibleVoters: number;
-    candidates: (Candidate & { voteCount: number })[];
+    blankVotes?: number;
+    invalidVotes?: number;
+    disagreeVotes?: number;
+    candidates: (Candidate & { voteCount: number; isElected?: boolean; isTied?: boolean })[];
     result: {
         type?: string;
+        basis?: string;
         winner?: Candidate;
         winners?: Candidate[];
         threshold?: number;

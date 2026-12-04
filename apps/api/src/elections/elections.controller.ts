@@ -7,10 +7,14 @@ import {
   Patch,
   Delete,
   UseGuards,
-  Query
+  Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Express } from 'express';
 import { ElectionsService } from './elections.service';
-import { CandidatesService } from './candidates.service';
+import { CandidatesService, CANDIDATE_PHOTO_MAX_BYTES } from './candidates.service';
 import { CreateElectionDto } from './dto/create-election.dto';
 import { UpdateElectionDto } from './dto/update-election.dto';
 import { CreateCandidateDto } from './dto/create-candidate.dto';
@@ -81,6 +85,16 @@ export class ElectionsController {
     @Body() dto: CreateCandidateDto,
   ) {
     return this.candidatesService.create(electionId, dto);
+  }
+
+  @Post(':id/candidates/photo')
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: CANDIDATE_PHOTO_MAX_BYTES, files: 1 } }))
+  uploadCandidatePhoto(
+    @Param('id') electionId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.candidatesService.uploadPhoto(electionId, file);
   }
 
   @Get(':id/candidates')

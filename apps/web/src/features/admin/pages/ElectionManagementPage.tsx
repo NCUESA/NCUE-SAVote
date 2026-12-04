@@ -28,6 +28,7 @@ export const ELECTION_TYPE_LABELS: Record<string, string> = {
     [ElectionType.PRESIDENTIAL]: '正副會長選舉',
     [ElectionType.DISTRICT_COUNCILOR]: '選區議員選舉',
     [ElectionType.AT_LARGE_COUNCILOR]: '不分區議員選舉',
+    [ElectionType.GRADUATE_PRESIDENT]: '研究生聯合自治會會長選舉',
 };
 
 export function ElectionManagementPage() {
@@ -340,6 +341,7 @@ export function ElectionManagementPage() {
                                     { value: ElectionType.PRESIDENTIAL, label: '正副會長' },
                                     { value: ElectionType.DISTRICT_COUNCILOR, label: '選區議員' },
                                     { value: ElectionType.AT_LARGE_COUNCILOR, label: '不分區議員' },
+                                    { value: ElectionType.GRADUATE_PRESIDENT, label: '研究生會長' },
                                 ]}
                             />
                         </div>

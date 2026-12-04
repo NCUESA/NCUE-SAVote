@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams, Navigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -9,7 +9,7 @@ import { Button } from '../../../components/m3/Button';
 import { Dialog } from '../../../components/m3/Dialog';
 import { ConfirmDialog } from '../../../components/m3/ConfirmDialog';
 import { TextField } from '../../../components/m3/TextField';
-import { Plus, Trash2, Pencil, UserCircle, Image as ImageIcon, Lock } from 'lucide-react';
+import { Plus, Trash2, Pencil, UserCircle, Image as ImageIcon, Lock, Upload } from 'lucide-react';
 import { type Election, type Candidate, UserRole } from '@savote/shared-types';
 import { useToastStore } from '../../../stores/toastStore';
 import { PageHeader } from '../../../components/ui/PageHeader';
@@ -17,6 +17,16 @@ import { Section } from '../../../components/ui/Section';
 import { Notice } from '../../../components/ui/Notice';
 import { EmptyState } from '../../../components/ui/EmptyState';
 import { IconButton } from '../../../components/ui/IconButton';
+
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const PHOTO_ERROR_TEXT: Record<string, string> = {
+  R2_NOT_CONFIGURED: '照片儲存空間尚未設定，請先改填照片網址',
+  R2_UPLOAD_FAILED: '照片儲存空間暫時無法連線，請稍後再試',
+  PHOTO_FORMAT_UNSUPPORTED: '僅支援 JPG、PNG 或 WebP 圖片',
+  PHOTO_TOO_LARGE: '照片超過 5 MB',
+};
 
 interface ExtendedCandidate extends Candidate {
     bio?: string;
@@ -58,6 +68,8 @@ export function CandidateManagementPage() {
   const [editingCandidate, setEditingCandidate] = useState<ExtendedCandidate | null>(null);
   const [formData, setFormData] = useState({ name: '', bio: '', photoUrl: '' });
   const [deleteTarget, setDeleteTarget] = useState<ExtendedCandidate | null>(null);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const isAdmin = user?.role === UserRole.ADMIN || user?.role === UserRole.SUPER_ADMIN;
 
@@ -116,6 +128,35 @@ export function CandidateManagementPage() {
       addToast('候選人已移除', 'info');
     },
   });
+
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // 讓同一個檔案可以再選一次
+    if (!file || !electionId) return;
+
+    if (!PHOTO_TYPES.includes(file.type)) {
+      addToast(PHOTO_ERROR_TEXT.PHOTO_FORMAT_UNSUPPORTED, 'warning');
+      return;
+    }
+    if (file.size > PHOTO_MAX_BYTES) {
+      addToast(PHOTO_ERROR_TEXT.PHOTO_TOO_LARGE, 'warning');
+      return;
+    }
+
+    setIsUploadingPhoto(true);
+    try {
+      const { url } = await candidateApi.uploadPhoto(electionId, file);
+      setFormData((prev) => ({ ...prev, photoUrl: url }));
+      addToast('照片已上傳，按「儲存」後生效', 'success');
+    } catch (error: any) {
+      const code = error.response?.data?.message;
+      const text =
+        error.response?.status === 413 ? PHOTO_ERROR_TEXT.PHOTO_TOO_LARGE : PHOTO_ERROR_TEXT[code] ?? code ?? '未知錯誤';
+      addToast(`照片上傳失敗：${text}`, 'error');
+    } finally {
+      setIsUploadingPhoto(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,6 +284,7 @@ export function CandidateManagementPage() {
                 </Button>
                 <Button
                     onClick={handleSubmit}
+                    disabled={isUploadingPhoto}
                     loading={createMutation.isPending || updateMutation.isPending}
                 >
                     儲存
@@ -259,14 +301,45 @@ export function CandidateManagementPage() {
                 required
             />
 
-            <TextField
-                label="照片網址（選填）"
-                value={formData.photoUrl}
-                onChange={e => setFormData({...formData, photoUrl: e.target.value})}
-                placeholder="https://"
-                helperText="請提供公開且有效的圖片連結"
-                endAdornment={<ImageIcon className="h-4 w-4" />}
-            />
+            <div className="space-y-3">
+                <div className="flex items-center gap-4">
+                    {/* key 讓換照片後重新嘗試載入，而不是沿用上一張的失敗狀態 */}
+                    <CandidateAvatar key={formData.photoUrl} name={formData.name || '？'} photoUrl={formData.photoUrl} />
+                    <div className="min-w-0 flex-1">
+                        <Button
+                            type="button"
+                            variant="tonal"
+                            size="sm"
+                            icon={<Upload className="h-4 w-4" />}
+                            loading={isUploadingPhoto}
+                            onClick={() => photoInputRef.current?.click()}
+                        >
+                            {formData.photoUrl ? '更換照片' : '上傳照片'}
+                        </Button>
+                        <p className="mt-1.5 text-xs text-[var(--color-on-surface-variant)]">
+                            JPG、PNG 或 WebP，5 MB 以內。
+                        </p>
+                    </div>
+                    <input
+                        ref={photoInputRef}
+                        type="file"
+                        accept={PHOTO_TYPES.join(',')}
+                        onChange={handlePhotoSelected}
+                        className="hidden"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                    />
+                </div>
+
+                <TextField
+                    label="照片網址（選填）"
+                    value={formData.photoUrl}
+                    onChange={e => setFormData({...formData, photoUrl: e.target.value})}
+                    placeholder="https://"
+                    helperText="上傳照片會自動填入；也可以直接貼上公開的圖片連結"
+                    endAdornment={<ImageIcon className="h-4 w-4" />}
+                />
+            </div>
 
             <TextField
                 label="簡介／政見"

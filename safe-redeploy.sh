@@ -143,13 +143,15 @@ echo "    選舉人名冊    : $BEFORE_VOTERS"
 # 這兩條都是純新增：
 #   - 新欄位可為空，既有 752 張選票的 nullifier 為 NULL
 #   - Postgres 的唯一索引視每個 NULL 為相異值，既有資料不可能衝突
+#   - 選舉種類新增一個值，既有選舉的種類不受影響
 # 索引名稱必須與 Prisma 的預設命名一致，否則 db push 會試圖重建它。
 if [[ "$MODE" != "web" ]]; then
-  info "套用非破壞性結構前置（nullifier 欄位與唯一索引）"
+  info "套用非破壞性結構前置（nullifier 欄位與唯一索引、選舉種類）"
   docker exec -i "$DB_CONTAINER" psql -U postgres -d savote_db -v ON_ERROR_STOP=1 <<'SQL'
 ALTER TABLE "votes" ADD COLUMN IF NOT EXISTS "nullifier" VARCHAR(100);
 CREATE UNIQUE INDEX IF NOT EXISTS "votes_electionId_nullifier_key"
   ON "votes" ("electionId", "nullifier");
+ALTER TYPE "ElectionType" ADD VALUE IF NOT EXISTS 'GRADUATE_PRESIDENT';
 SQL
   ok "結構前置完成"
 fi

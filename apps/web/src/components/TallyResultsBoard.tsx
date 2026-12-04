@@ -1,5 +1,5 @@
 // components/TallyResultsBoard.tsx
-import { BarChart3, Trophy, Gavel, Check } from 'lucide-react';
+import { BarChart3, Trophy, Gavel, Check, Shuffle } from 'lucide-react';
 import { Section } from './ui/Section';
 import { IconTile } from './ui/IconTile';
 import { EmptyState } from './ui/EmptyState';
@@ -12,9 +12,12 @@ export interface VoteServiceTally {
   totalVotes: number;
   blankVotes?: number;
   invalidVotes?: number;
+  disagreeVotes?: number;
   totalEligibleVoters: number;
-  candidates: (Candidate & { voteCount: number })[];
+  candidates: (Candidate & { voteCount: number; isTied?: boolean })[];
   result: {
+    basis?: string;
+    tie?: boolean;
     winners?: Candidate[];
     winner?: Candidate; // 為了相容舊版
     threshold?: number;
@@ -38,13 +41,15 @@ const Stat = ({
   value,
   suffix,
   alert = false,
+  className,
 }: {
   label: string;
   value: string;
   suffix?: string;
   alert?: boolean;
+  className?: string;
 }) => (
-  <div className="bg-[var(--color-surface-container-lowest)] px-5 py-4">
+  <div className={cn('bg-[var(--color-surface-container-lowest)] px-5 py-4', className)}>
     <dt className="text-[13px] text-[var(--color-on-surface-variant)]">{label}</dt>
     <dd className="mt-1 flex items-baseline gap-1">
       <span
@@ -69,6 +74,8 @@ export function TallyResultsBoard({ summary }: Props) {
   const eligible = tally.totalEligibleVoters || 0;
   const blank = tally.blankVotes || 0;
   const invalid = tally.invalidVotes || 0;
+  // 只有一人參選的研究生會長選舉才有不同意票；其他選舉的計票結果沒有這個欄位
+  const hasDisagree = typeof tally.disagreeVotes === 'number';
 
   // 資料不一致時（例如選舉人名單事後被改動）比率可能超過 100%，夾住避免長條溢出
   const turnout = eligible > 0 ? Math.min(100, (summary.totalVotes / eligible) * 100) : 0;
@@ -88,11 +95,24 @@ export function TallyResultsBoard({ summary }: Props) {
       {/* ── 總覽數據 ───────────────────────────────────────────── */}
       <Section title="計票總覽" card={false}>
         <div className="overflow-hidden rounded-3xl bg-[var(--color-surface-container-lowest)]">
-          <dl className="grid grid-cols-2 gap-px bg-[var(--color-outline-variant)] lg:grid-cols-4">
+          <dl
+            className={cn(
+              'grid grid-cols-2 gap-px bg-[var(--color-outline-variant)]',
+              hasDisagree ? 'lg:grid-cols-5' : 'lg:grid-cols-4',
+            )}
+          >
             <Stat label="總投票數" value={fmt(summary.totalVotes)} suffix="票" />
             <Stat label="合格選舉人數" value={fmt(eligible)} suffix="人" />
+            {hasDisagree && <Stat label="不同意票" value={fmt(tally.disagreeVotes!)} suffix="票" />}
             <Stat label="廢票" value={fmt(blank)} suffix="票" />
-            <Stat label="不合法票" value={fmt(invalid)} suffix="票" alert={invalid > 0} />
+            {/* 五格時手機版兩欄會剩一個空格，讓最後一格佔滿整列 */}
+            <Stat
+              label="不合法票"
+              value={fmt(invalid)}
+              suffix="票"
+              alert={invalid > 0}
+              className={hasDisagree ? 'col-span-2 lg:col-span-1' : undefined}
+            />
           </dl>
 
           {/* 投票率 */}
@@ -126,7 +146,7 @@ export function TallyResultsBoard({ summary }: Props) {
       {/* ── 當選認定 ───────────────────────────────────────────── */}
       <Section
         title="當選認定"
-        description="依「國立彰化師範大學學生會選舉罷免暨推舉自治條例」規定"
+        description={tally.result.basis ?? '依「國立彰化師範大學學生會選舉罷免暨推舉自治條例」規定'}
         bodyClassName="p-0"
       >
         <div className="flex items-start gap-3.5 px-5 py-4">
@@ -177,6 +197,7 @@ export function TallyResultsBoard({ summary }: Props) {
                       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="type-title-medium text-[var(--color-on-surface)]">{candidate.name}</span>
                         {isWinner && <StatusBadge tone="info" icon={Check}>當選</StatusBadge>}
+                        {candidate.isTied && <StatusBadge tone="warning" icon={Shuffle}>同票待抽籤</StatusBadge>}
                       </p>
                       {candidate.bio && (
                         <p className="mt-0.5 line-clamp-1 text-[13px] text-[var(--color-on-surface-variant)]">{candidate.bio}</p>
