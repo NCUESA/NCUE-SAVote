@@ -74,18 +74,37 @@ export class OidcService implements OnModuleInit {
         return;
       }
 
+      // openid-client v5 defaults id_token_signed_response_alg to RS256 and
+      // rejects any other alg. NCUE Access Manager (voter IdP) signs ID tokens
+      // with RS384; Keycloak (admin) uses RS256. Override per IdP if needed.
+      const idTokenAlg =
+        (await this.getConfigValue(`${prefix}_ID_TOKEN_SIGNED_RESPONSE_ALG`))?.trim() ||
+        (type === OidcType.VOTER ? 'RS384' : 'RS256');
+
+      // A fresh Issuer per (re)init means a fresh, empty JWKS cache.
       const issuer = await Issuer.discover(issuerUrl);
+      const supportedAlgs = issuer.metadata
+        .id_token_signing_alg_values_supported as string[] | undefined;
+      if (supportedAlgs && !supportedAlgs.includes(idTokenAlg)) {
+        this.logger.warn(
+          `${type} IdP does not advertise ${idTokenAlg} in id_token_signing_alg_values_supported (${supportedAlgs.join(', ')})`,
+        );
+      }
+
       const client = new issuer.Client({
         client_id: clientId,
         client_secret: clientSecret,
         redirect_uris: [callbackUrl],
         response_types: ['code'],
+        id_token_signed_response_alg: idTokenAlg,
       });
 
       if (type === OidcType.VOTER) this.voterClient = client;
       else this.adminClient = client;
 
-      this.logger.log(`Initialized ${type} OIDC client for ${issuer.issuer}`);
+      this.logger.log(
+        `Initialized ${type} OIDC client for ${issuer.issuer} (id_token alg ${idTokenAlg})`,
+      );
     } catch (error) {
       this.logger.error(
         `Failed to initialize ${type} OIDC client: ${error.message}`,
