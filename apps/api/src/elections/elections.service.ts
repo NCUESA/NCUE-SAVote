@@ -15,7 +15,15 @@ import type {
   AdminSummaryResponse,
   Election as SharedElection,
 } from '@savote/shared-types';
-import { ElectionStatus, ELECTION_RULES, VOTE_RULES } from '@savote/shared-types';
+import { ElectionStatus, ElectionType, ELECTION_RULES, VOTE_RULES } from '@savote/shared-types';
+
+interface RuleEvaluation {
+  candidates: any[];
+  winners: any[];
+  note: string;
+  tie?: boolean;
+  basis?: string;
+}
 
 @Injectable()
 export class ElectionsService {
@@ -282,6 +290,11 @@ export class ElectionsService {
     const tallyMap: Record<string, number> = {};
     let blankVotes = 0;    // 廢票
     let invalidVotes = 0;  // 系統攻擊異常票
+    let disagreeVotes = 0; // 不同意票（僅一人參選的研究生會長選舉）
+
+    // 只有這種選舉的選票上有「不同意」選項；其他選舉出現這個值一律視為不合法票
+    const acceptsDisagree =
+      election.type === ElectionType.GRADUATE_PRESIDENT && election.candidates.length === 1;
 
     // Initialize tally for all candidates
     election.candidates.forEach(c => {
@@ -304,6 +317,9 @@ export class ElectionsService {
         if (candidateId === VOTE_RULES.BLANK_VOTE) {
           blankVotes++;
         }
+        else if (acceptsDisagree && candidateId === VOTE_RULES.DISAGREE) {
+          disagreeVotes++;
+        }
         else if (tallyMap[candidateId] !== undefined) {
           tallyMap[candidateId]++;
         } else {
@@ -325,25 +341,31 @@ export class ElectionsService {
     }));
 
     // 6. Determine the winner
-    const validVotes = totalVotes - blankVotes - invalidVotes;
+    const validVotes = totalVotes - blankVotes - invalidVotes - disagreeVotes;
 
-    const ruleEvaluation = this.evaluateElectionRules(
-      election.type,
-      candidateResults,
-      validVotes,
-      totalEligibleVoters
-    );
+    const ruleEvaluation =
+      election.type === ElectionType.GRADUATE_PRESIDENT
+        ? this.evaluateGraduatePresident(candidateResults, totalVotes, totalEligibleVoters)
+        : this.evaluateElectionRules(
+          election.type,
+          candidateResults,
+          validVotes,
+          totalEligibleVoters
+        );
 
     const finalTallyData = {
       tally: tallyMap,
       blankVotes: blankVotes,
       invalidVotes: invalidVotes,
+      ...(acceptsDisagree ? { disagreeVotes } : {}),
       totalVotes: totalVotes,
       totalEligibleVoters: totalEligibleVoters,
       candidates: ruleEvaluation.candidates,
       result: {
         winners: ruleEvaluation.winners,
-        note: ruleEvaluation.note
+        note: ruleEvaluation.note,
+        ...(ruleEvaluation.tie ? { tie: true } : {}),
+        ...(ruleEvaluation.basis ? { basis: ruleEvaluation.basis } : {}),
       }
     };
 
@@ -369,7 +391,7 @@ export class ElectionsService {
     candidates: any[],
     validVotes: number,
     totalEligibleVoters: number
-  ) {
+  ): RuleEvaluation {
     // Fetch rule from config, fallback to zero quota if invalid type
     const rule = ELECTION_RULES[electionType] || { quota: 0 };
     const candidateCount = candidates.length;
@@ -418,6 +440,77 @@ export class ElectionsService {
       candidates: mappedCandidates,
       winners: winners,
       note: ruleNote
+    };
+  }
+
+  /**
+   * 研究生聯合自治會會長選舉。依「國立彰化師範大學研究生聯合自治會組織章程」第十一條：
+   *
+   *   - 須有三分之一以上各所代表參與投票，選舉才成立（各所代表 = 本場選舉人名冊）。
+   *   - 二人以上參選：得票多者當選；票數相同時以抽籤決定。
+   *     抽籤由選務單位公開辦理，系統只標出同票者，不代為抽出當選人。
+   *   - 一人參選：同意票須達出席代表二分之一以上。
+   *     出席代表 = 實際投票者，含廢票與不同意票。
+   *
+   * 「以上」依法規慣例連本數計算：剛好三分之一、剛好二分之一都算達標。
+   * 比對一律用整數乘法（votes * 3 >= total），不用 1/3 這種有浮點誤差的比率。
+   */
+  private evaluateGraduatePresident(
+    candidates: any[],
+    totalVotes: number,
+    totalEligibleVoters: number,
+  ): RuleEvaluation {
+    const rule = ELECTION_RULES[ElectionType.GRADUATE_PRESIDENT];
+    const turnoutDen = rule.turnoutDenominator!;
+    const consentDen = rule.walkoverConsentDenominator!;
+
+    const turnoutThreshold = Math.ceil(totalEligibleVoters / turnoutDen);
+    const turnoutMet = totalEligibleVoters > 0 && totalVotes * turnoutDen >= totalEligibleVoters;
+    const turnoutText = `投票數 ${totalVotes} 票${turnoutMet ? '已達' : '未達'}各所代表三分之一（${totalEligibleVoters} 人，需達 ${turnoutThreshold} 票）`;
+
+    let winners: any[] = [];
+    let tiedIds = new Set<string>();
+    let note: string;
+
+    if (candidates.length === 0) {
+      note = '本場選舉沒有候選人';
+    } else if (!turnoutMet) {
+      note = `${turnoutText}，選舉不成立，無人當選`;
+    } else if (candidates.length === 1) {
+      const [candidate] = candidates;
+      const consentThreshold = Math.ceil(totalVotes / consentDen);
+      const consented = candidate.voteCount * consentDen >= totalVotes;
+      if (consented) winners = [candidate];
+      note =
+        `${turnoutText}；一人參選，同意票 ${candidate.voteCount} 票` +
+        `${consented ? '已達' : '未達'}出席代表二分之一（需達 ${consentThreshold} 票），` +
+        `${consented ? '當選' : '未當選'}`;
+    } else {
+      const top = Math.max(...candidates.map((c) => c.voteCount));
+      const leaders = candidates.filter((c) => c.voteCount === top);
+      if (top === 0) {
+        note = `${turnoutText}，但候選人皆未獲得選票，無人當選`;
+      } else if (leaders.length > 1) {
+        tiedIds = new Set(leaders.map((c) => c.id));
+        note =
+          `${turnoutText}；${leaders.map((c) => c.name).join('、')} 同為最高票（${top} 票），` +
+          '依章程以抽籤決定當選人';
+      } else {
+        winners = leaders;
+        note = `${turnoutText}，得票最多者當選`;
+      }
+    }
+
+    return {
+      candidates: candidates.map((c) => ({
+        ...c,
+        isElected: winners.some((w) => w.id === c.id),
+        isTied: tiedIds.has(c.id),
+      })),
+      winners,
+      note,
+      tie: tiedIds.size > 0,
+      basis: '依「國立彰化師範大學研究生聯合自治會組織章程」第十一條規定',
     };
   }
 

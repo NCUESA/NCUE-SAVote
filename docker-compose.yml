@@ -1,5 +1,10 @@
 version: '3.8'
 
+# 專案名稱寫死，不隨目錄名稱改變。
+# docker compose 預設用目錄名稱當專案名稱，資料庫 volume 名稱（savote_postgres_data）
+# 也由它而來 —— 目錄一旦改名或搬家，compose 就會建立一個全新的空資料庫。
+name: savote
+
 services:
   # --- 1. 資料庫 (PostgreSQL) ---
   db:

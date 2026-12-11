@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { candidateApi } from "../../auth/services/candidate.api";
@@ -23,7 +23,7 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { Notice } from "../../../components/ui/Notice";
 import { IconTile } from "../../../components/ui/IconTile";
 import { encryptWithPublicKey } from "../../../lib/crypto";
-import { VOTE_RULES } from "@savote/shared-types";
+import { ElectionType, VOTE_RULES } from "@savote/shared-types";
 import {
   generateZkSecret,
   calculateCommitment,
@@ -104,6 +104,24 @@ export const VotingBooth: React.FC = () => {
     retry: false,
   });
   const election = eligibility?.election;
+
+  // 研究生會長選舉只有一人參選時，依組織章程第十一條以同意票判定當選，
+  // 選票改為「同意／不同意」兩個選項；兩者都不圈選仍計為廢票。
+  const isConsentBallot =
+    election?.type === ElectionType.GRADUATE_PRESIDENT && candidates?.length === 1;
+  const consentCandidate = isConsentBallot ? candidates![0] : undefined;
+
+  /** 選票上可圈選的項目；value 就是加密後送出的選票內容 */
+  const ballotOptions = useMemo(
+    () =>
+      consentCandidate
+        ? [
+            { value: consentCandidate.id, label: "同意" },
+            { value: VOTE_RULES.DISAGREE as string, label: "不同意" },
+          ]
+        : (candidates ?? []).map((c) => ({ value: c.id, label: c.name })),
+    [candidates, consentCandidate],
+  );
 
   // ---------------------------------------------------------------------------
   // 投票金鑰初始化
@@ -221,7 +239,7 @@ export const VotingBooth: React.FC = () => {
     }
   };
 
-  const selectedCandidateData = candidates?.find((c) => c.id === selectedCandidate);
+  const selectedOption = ballotOptions.find((o) => o.value === selectedCandidate);
 
   // ---------------------------------------------------------------------------
   // 鍵盤操作：候選人清單是一組 radio，依 WAI-ARIA radiogroup 模式處理
@@ -230,14 +248,14 @@ export const VotingBooth: React.FC = () => {
   // ---------------------------------------------------------------------------
   const handleOptionKeyDown = useCallback(
     (e: React.KeyboardEvent, index: number) => {
-      const list = candidates ?? [];
+      const list = ballotOptions;
       if (list.length === 0) return;
 
       const move = (next: number) => {
         e.preventDefault();
         const target = (next + list.length) % list.length;
         optionRefs.current[target]?.focus();
-        setSelectedCandidate(list[target].id);
+        setSelectedCandidate(list[target].value);
       };
 
       switch (e.key) {
@@ -258,12 +276,68 @@ export const VotingBooth: React.FC = () => {
         case " ":
         case "Enter":
           e.preventDefault();
-          setSelectedCandidate((prev) => (prev === list[index].id ? null : list[index].id));
+          setSelectedCandidate((prev) => (prev === list[index].value ? null : list[index].value));
           break;
       }
     },
-    [candidates],
+    [ballotOptions],
   );
+
+  /** 每個選項共用的 radio 行為與外框樣式 */
+  const radioProps = (value: string, index: number) => {
+    const isSelected = selectedCandidate === value;
+    return {
+      ref: (node: HTMLDivElement | null) => {
+        optionRefs.current[index] = node;
+      },
+      role: "radio",
+      "aria-checked": isSelected,
+      // 未選取時只有第一項可被 Tab 聚焦，之後用方向鍵在組內移動（ARIA 慣例）
+      tabIndex: isSelected || (!selectedCandidate && index === 0) ? 0 : -1,
+      onKeyDown: (e: React.KeyboardEvent) => handleOptionKeyDown(e, index),
+      onClick: () => setSelectedCandidate((prev) => (prev === value ? null : value)),
+      className: cn(
+        "focus-ring flex cursor-pointer items-start gap-4 rounded-3xl bg-[var(--color-surface-container-lowest)] p-4 md:p-5",
+        "transition-[box-shadow,background-color,transform] duration-[var(--dur-control)] ease-[var(--ease-standard)] active:scale-[0.99]",
+        isSelected
+          ? "shadow-[inset_0_0_0_2px_var(--color-primary)]"
+          : "hover:bg-[var(--color-surface-container-lowest)] hover:shadow-[inset_0_0_0_1px_var(--color-outline-variant)]",
+      ),
+    } as const;
+  };
+
+  /** 已選取不只用顏色表示，另外有明確的勾選標記（WCAG 1.4.1） */
+  const checkMark = (isSelected: boolean) => (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-[var(--dur-micro)]",
+        isSelected
+          ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+          : "shadow-[inset_0_0_0_2px_var(--color-outline)]",
+      )}
+    >
+      {isSelected && <Check className="h-4 w-4 animate-scale-in" strokeWidth={3} />}
+    </span>
+  );
+
+  const candidatePhoto = (candidate: { name: string; photoUrl?: string | null }) =>
+    candidate.photoUrl ? (
+      <img
+        src={candidate.photoUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        className="h-16 w-16 shrink-0 rounded-2xl object-cover md:h-20 md:w-20"
+      />
+    ) : (
+      <span
+        aria-hidden="true"
+        className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-surface-container)] text-2xl font-semibold text-[var(--color-on-surface-variant)] md:h-20 md:w-20"
+      >
+        {candidate.name.charAt(0)}
+      </span>
+    );
 
   if (isLoadingCandidates || isLoadingEligibility || isRegisteringKey) {
     return (
@@ -281,7 +355,9 @@ export const VotingBooth: React.FC = () => {
     const message = isAlreadyVoted
       ? "您已經成功投過票，無法重複提交選票。"
       : eligibility?.reason === "NOT_ELIGIBLE"
-        ? "您不在本場選舉的選舉人名單中。若認為有誤，請聯繫學生會選舉委員會。"
+        ? `您不在本場選舉的選舉人名單中。若認為有誤，請聯繫${
+            eligibility?.election?.type === ElectionType.GRADUATE_PRESIDENT ? "研究生聯合自治會" : "學生會選舉委員會"
+          }。`
         : eligibility?.reason || "您不符合此次選舉的投票資格。";
 
     return (
@@ -308,87 +384,67 @@ export const VotingBooth: React.FC = () => {
     <div className="mx-auto max-w-4xl space-y-6 pb-40 md:pb-32">
       <PageHeader
         title={election?.name ?? "投票"}
-        description="請選擇一位候選人，或不圈選任何人以投下廢票。選票送出後無法修改。"
+        description={
+          isConsentBallot
+            ? "本場為一人參選，請圈選「同意」或「不同意」；均不圈選將計為廢票。選票送出後無法修改。"
+            : "請選擇一位候選人，或不圈選任何人以投下廢票。選票送出後無法修改。"
+        }
         back="/"
         backLabel="選舉列表"
       />
 
       {registerError && <Notice tone="error">{registerError}</Notice>}
 
+      {consentCandidate && (
+        <div className="flex items-start gap-4 rounded-3xl bg-[var(--color-surface-container-lowest)] p-4 md:p-5">
+          {candidatePhoto(consentCandidate)}
+          <div className="min-w-0 flex-1 pt-0.5">
+            <h2 className="type-title-large text-[var(--color-on-surface)]">{consentCandidate.name}</h2>
+            {consentCandidate.bio && (
+              <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[var(--color-on-surface-variant)]">
+                {consentCandidate.bio}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* radiogroup：讓輔助技術把這塊讀成「一組單選選項，共 N 項」 */}
       <div
         role="radiogroup"
-        aria-label="候選人"
+        aria-label={consentCandidate ? `是否同意 ${consentCandidate.name} 當選` : "候選人"}
         aria-describedby="vote-hint"
-        className="stagger grid grid-cols-1 gap-3 md:grid-cols-2"
+        className={cn("stagger grid gap-3", consentCandidate ? "grid-cols-2" : "grid-cols-1 md:grid-cols-2")}
       >
-        {candidates?.map((candidate, index) => {
-          const isSelected = selectedCandidate === candidate.id;
-          return (
-            <div
-              key={candidate.id}
-              ref={(node) => {
-                optionRefs.current[index] = node;
-              }}
-              role="radio"
-              aria-checked={isSelected}
-              // 未選取時只有第一項可被 Tab 聚焦，之後用方向鍵在組內移動（ARIA 慣例）
-              tabIndex={isSelected || (!selectedCandidate && index === 0) ? 0 : -1}
-              onKeyDown={(e) => handleOptionKeyDown(e, index)}
-              onClick={() => setSelectedCandidate((prev) => (prev === candidate.id ? null : candidate.id))}
-              className={cn(
-                "focus-ring flex cursor-pointer items-start gap-4 rounded-3xl bg-[var(--color-surface-container-lowest)] p-4 md:p-5",
-                "transition-[box-shadow,background-color,transform] duration-[var(--dur-control)] ease-[var(--ease-standard)] active:scale-[0.99]",
-                isSelected
-                  ? "shadow-[inset_0_0_0_2px_var(--color-primary)]"
-                  : "hover:bg-[var(--color-surface-container-lowest)] hover:shadow-[inset_0_0_0_1px_var(--color-outline-variant)]",
-              )}
-            >
-              {candidate.photoUrl ? (
-                <img
-                  src={candidate.photoUrl}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className="h-16 w-16 shrink-0 rounded-2xl object-cover md:h-20 md:w-20"
-                />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-surface-container)] text-2xl font-semibold text-[var(--color-on-surface-variant)] md:h-20 md:w-20"
-                >
-                  {candidate.name.charAt(0)}
-                </span>
-              )}
-
-              <div className="min-w-0 flex-1 pt-0.5">
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="type-title-large text-[var(--color-on-surface)]">
-                    <span className="mr-2 tabular text-[var(--color-on-surface-variant)]">{index + 1}</span>
-                    {candidate.name}
-                  </h2>
-                  {/* 已選取不只用顏色表示，另外有明確的勾選標記（WCAG 1.4.1） */}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-[var(--dur-micro)]",
-                      isSelected
-                        ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
-                        : "shadow-[inset_0_0_0_2px_var(--color-outline)]",
-                    )}
-                  >
-                    {isSelected && <Check className="h-4 w-4 animate-scale-in" strokeWidth={3} />}
-                  </span>
+        {consentCandidate
+          ? ballotOptions.map((option, index) => (
+              <div key={option.value} {...radioProps(option.value, index)}>
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                  <span className="type-title-large text-[var(--color-on-surface)]">{option.label}</span>
+                  {checkMark(selectedCandidate === option.value)}
                 </div>
-                {candidate.bio && (
-                  <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-[var(--color-on-surface-variant)]">
-                    {candidate.bio}
-                  </p>
-                )}
               </div>
-            </div>
-          );
-        })}
+            ))
+          : candidates?.map((candidate, index) => (
+              <div key={candidate.id} {...radioProps(candidate.id, index)}>
+                {candidatePhoto(candidate)}
+
+                <div className="min-w-0 flex-1 pt-0.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="type-title-large text-[var(--color-on-surface)]">
+                      <span className="mr-2 tabular text-[var(--color-on-surface-variant)]">{index + 1}</span>
+                      {candidate.name}
+                    </h2>
+                    {checkMark(selectedCandidate === candidate.id)}
+                  </div>
+                  {candidate.bio && (
+                    <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-[var(--color-on-surface-variant)]">
+                      {candidate.bio}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
       </div>
 
       {/* 送出列：和導航列同一種浮動玻璃膠囊，手機版疊在導航列上方 */}
@@ -402,7 +458,7 @@ export const VotingBooth: React.FC = () => {
         <p id="vote-hint" className="min-w-0 flex-1 text-sm leading-snug text-[var(--color-on-surface-variant)]">
           <span className="block text-xs">已選擇</span>
           <span className="block truncate font-semibold text-[var(--color-on-surface)]">
-            {selectedCandidateData?.name ?? "未圈選（將計為廢票）"}
+            {selectedOption?.label ?? "未圈選（將計為廢票）"}
           </span>
         </p>
         <Button
@@ -446,18 +502,20 @@ export const VotingBooth: React.FC = () => {
           </>
         }
       >
-        {selectedCandidateData ? (
+        {selectedOption ? (
           <div className="flex items-center gap-4 rounded-2xl bg-[var(--color-surface-container)] p-4">
             <span
               aria-hidden="true"
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-primary)] text-xl font-semibold text-[var(--color-on-primary)]"
             >
-              {selectedCandidateData.name.charAt(0)}
+              {(consentCandidate?.name ?? selectedOption.label).charAt(0)}
             </span>
             <div className="min-w-0">
-              <div className="text-xs text-[var(--color-on-surface-variant)]">您選擇的是</div>
+              <div className="text-xs text-[var(--color-on-surface-variant)]">
+                {consentCandidate ? `對 ${consentCandidate.name} 當選，您選擇` : "您選擇的是"}
+              </div>
               <div className="type-title-large truncate text-[var(--color-on-surface)]">
-                {selectedCandidateData.name}
+                {selectedOption.label}
               </div>
             </div>
           </div>
